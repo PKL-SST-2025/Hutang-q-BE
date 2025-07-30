@@ -1,0 +1,19 @@
+[package]
+name = "be"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.7.5"
+tokio = { version = "1.0", features = ["full"] }
+dotenvy = "0.15"
+sqlx = { version = "0.7", features = ["runtime-tokio", "macros", "postgres"] }
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+tower-http = { version = "0.5.2", features = ["fs", "cors"] }
+jsonwebtoken = "9.2"
+argon2 = "0.5"
+password-hash = "0.5"
+rand_core = "0.6"
+hyper = { version = "0.14.27", features = ["full"] }
+anyhow = "1.0"
