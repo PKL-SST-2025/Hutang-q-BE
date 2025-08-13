@@ -1,0 +1,2 @@
+impl Future<Output = Result<axum::Json<Vec<Debt>>, (axum::http::StatusCode, axum::Json<JsonValue>)>>
+impl Future<Output = Result<axum::Json<Vec<Debt>>, (axum::http::StatusCode, axum::Json<JsonValue>)>>: Handler<_, _>

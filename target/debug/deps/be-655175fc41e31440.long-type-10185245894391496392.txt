@@ -1,0 +1,2 @@
+fn(Extension<Pool<Postgres>>, {type error}, {type error}, axum::Json<UpdateDebt>) -> impl Future<Output = Result<axum::Json<Debt>, axum::http::StatusCode>> {update_debt}
+fn(Extension<Pool<Postgres>>, {type error}, {type error}, axum::Json<UpdateDebt>) -> impl Future<Output = Result<axum::Json<Debt>, axum::http::StatusCode>> {update_debt}: Handler<_, _>

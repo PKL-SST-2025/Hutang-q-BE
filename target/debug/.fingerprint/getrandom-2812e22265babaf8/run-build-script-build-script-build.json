@@ -1,0 +1,1 @@
+{"rustc":6692722787880663718,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[3331586631144870129,"build_script_build",false,17984111733863205237]],"local":[{"RerunIfChanged":{"output":"debug/build/getrandom-2812e22265babaf8/output","paths":["build.rs"]}}],"rustflags":[],"config":0,"compile_kind":0}
