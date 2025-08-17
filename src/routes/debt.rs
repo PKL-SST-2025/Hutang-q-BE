@@ -1,6 +1,6 @@
-// routes/debt.rs - Updated with recent transactions endpoint
+// routes/debt.rs - Enhanced with chart data endpoints
 use axum::{
-    extract::{Json, Extension, Path},
+    extract::{Json, Extension, Path, Query},
     http::{StatusCode, HeaderMap},
     response::Json as ResponseJson,
 };
@@ -9,6 +9,7 @@ use crate::utils::jwt::decode_jwt;
 use sqlx::PgPool;
 use serde_json::json;
 use serde::{Deserialize, Serialize};
+use chrono::{Utc, Duration, Datelike};
 
 // Stats struct untuk response - UPDATED dengan field yang lebih jelas
 #[derive(Serialize, Debug)]
@@ -16,6 +17,39 @@ pub struct DebtStats {
     pub utang: i64,      // Total utang yang belum dibayar (unchecked)
     pub piutang: i64,    // Total piutang yang belum diterima (unchecked)
     pub total: i64,      // Net total (piutang - utang)
+}
+
+#[derive(Serialize, Debug)]
+pub struct YearlyActivityData {
+    pub year: String,
+    pub utang: i64,
+    pub piutang: i64,
+}
+
+// Weekly Activity Data
+#[derive(Serialize, Debug)]
+pub struct WeeklyActivityData {
+    pub day: String,
+    pub utang: i64,
+    pub piutang: i64,
+    pub date: String,
+}
+
+// Balance History Data
+#[derive(Serialize, Debug)]
+pub struct BalanceHistoryData {
+    pub month: String,
+    pub balance: i64,
+    pub utang_total: i64,
+    pub piutang_total: i64,
+    pub year: i32,
+}
+
+// Query parameters for chart data
+#[derive(Deserialize, Debug)]
+pub struct ChartQuery {
+    pub days: Option<i32>,  // For weekly activity (default: 7)
+    pub months: Option<i32>, // For balance history (default: 6)
 }
 
 // Helper function untuk extract bearer token dari headers
@@ -29,6 +63,86 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
                 None
             }
         })
+}
+
+pub async fn get_yearly_activity(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Query(params): Query<ChartQuery>,
+) -> Result<ResponseJson<Vec<YearlyActivityData>>, (StatusCode, ResponseJson<serde_json::Value>)> {
+    println!("GET /api/debts/yearly-activity called");
+    
+    let token = extract_bearer_token(&headers).ok_or((
+        StatusCode::UNAUTHORIZED,
+        ResponseJson(json!({"error": "Missing authorization header"}))
+    ))?;
+    
+    let user_id = decode_jwt(&token).map_err(|_| (
+        StatusCode::UNAUTHORIZED,
+        ResponseJson(json!({"error": "Invalid token"}))
+    ))?;
+
+    let years = params.months.unwrap_or(3); // Use months param for years count
+    let mut activity_data = Vec::new();
+    let current_year = Utc::now().year();
+
+    // Get data for the last N years
+    for i in (0..years).rev() {
+        let target_year = current_year - i;
+
+        // Get utang for this year
+        let utang_total = sqlx::query_scalar::<_, Option<i64>>(
+            r#"
+            SELECT COALESCE(SUM(amount), 0)::bigint
+            FROM debts 
+            WHERE user_id = $1 AND type = 'Utang' 
+            AND EXTRACT(YEAR FROM date) = $2
+            "#
+        )
+        .bind(user_id)
+        .bind(target_year)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| {
+            println!("Database error getting yearly utang: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ResponseJson(json!({"error": "Failed to fetch yearly activity"}))
+            )
+        })?
+        .unwrap_or(0);
+
+        // Get piutang for this year
+        let piutang_total = sqlx::query_scalar::<_, Option<i64>>(
+            r#"
+            SELECT COALESCE(SUM(amount), 0)::bigint
+            FROM debts 
+            WHERE user_id = $1 AND type = 'Meminjamkan' 
+            AND EXTRACT(YEAR FROM date) = $2
+            "#
+        )
+        .bind(user_id)
+        .bind(target_year)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| {
+            println!("Database error getting yearly piutang: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ResponseJson(json!({"error": "Failed to fetch yearly activity"}))
+            )
+        })?
+        .unwrap_or(0);
+
+        activity_data.push(YearlyActivityData {
+            year: target_year.to_string(),
+            utang: utang_total,
+            piutang: piutang_total,
+        });
+    }
+
+    println!("Yearly activity data generated: {} years", activity_data.len());
+    Ok(ResponseJson(activity_data))
 }
 
 // Validation helper
@@ -197,6 +311,195 @@ pub async fn get_recent_debts(
 
     println!("Recent debts fetched successfully: {} items", recent_debts.len());
     Ok(ResponseJson(recent_debts))
+}
+
+// NEW: Weekly Activity Chart Data
+pub async fn get_weekly_activity(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Query(params): Query<ChartQuery>,
+) -> Result<ResponseJson<Vec<WeeklyActivityData>>, (StatusCode, ResponseJson<serde_json::Value>)> {
+    println!("GET /api/debts/weekly-activity called");
+    
+    let token = extract_bearer_token(&headers).ok_or((
+        StatusCode::UNAUTHORIZED,
+        ResponseJson(json!({"error": "Missing authorization header"}))
+    ))?;
+    
+    let user_id = decode_jwt(&token).map_err(|_| (
+        StatusCode::UNAUTHORIZED,
+        ResponseJson(json!({"error": "Invalid token"}))
+    ))?;
+
+    let days = params.days.unwrap_or(7);
+    let mut activity_data = Vec::new();
+
+    // Get data for the last N days
+    for i in (0..days).rev() {
+        let target_date = Utc::now().naive_utc().date() - Duration::days(i as i64);
+        let day_name = match target_date.weekday() {
+            chrono::Weekday::Mon => "Mon",
+            chrono::Weekday::Tue => "Tue", 
+            chrono::Weekday::Wed => "Wed",
+            chrono::Weekday::Thu => "Thu",
+            chrono::Weekday::Fri => "Fri",
+            chrono::Weekday::Sat => "Sat",
+            chrono::Weekday::Sun => "Sun",
+        }.to_string();
+
+        // Get utang for this day
+        let utang_total = sqlx::query_scalar::<_, Option<i64>>(
+            r#"
+            SELECT COALESCE(SUM(amount), 0)::bigint
+            FROM debts 
+            WHERE user_id = $1 AND type = 'Utang' AND DATE(date) = $2
+            "#
+        )
+        .bind(user_id)
+        .bind(target_date)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| {
+            println!("Database error getting weekly utang: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ResponseJson(json!({"error": "Failed to fetch weekly activity"}))
+            )
+        })?
+        .unwrap_or(0);
+
+        // Get piutang for this day
+        let piutang_total = sqlx::query_scalar::<_, Option<i64>>(
+            r#"
+            SELECT COALESCE(SUM(amount), 0)::bigint
+            FROM debts 
+            WHERE user_id = $1 AND type = 'Meminjamkan' AND DATE(date) = $2
+            "#
+        )
+        .bind(user_id)
+        .bind(target_date)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| {
+            println!("Database error getting weekly piutang: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ResponseJson(json!({"error": "Failed to fetch weekly activity"}))
+            )
+        })?
+        .unwrap_or(0);
+
+        activity_data.push(WeeklyActivityData {
+            day: day_name,
+            utang: utang_total,
+            piutang: piutang_total,
+            date: target_date.to_string(),
+        });
+    }
+
+    println!("Weekly activity data generated: {} days", activity_data.len());
+    Ok(ResponseJson(activity_data))
+}
+
+// NEW: Balance History Chart Data
+pub async fn get_balance_history(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Query(params): Query<ChartQuery>,
+) -> Result<ResponseJson<Vec<BalanceHistoryData>>, (StatusCode, ResponseJson<serde_json::Value>)> {
+    println!("GET /api/debts/balance-history called");
+    
+    let token = extract_bearer_token(&headers).ok_or((
+        StatusCode::UNAUTHORIZED,
+        ResponseJson(json!({"error": "Missing authorization header"}))
+    ))?;
+    
+    let user_id = decode_jwt(&token).map_err(|_| (
+        StatusCode::UNAUTHORIZED,
+        ResponseJson(json!({"error": "Invalid token"}))
+    ))?;
+
+    let months = params.months.unwrap_or(6);
+    let mut balance_data = Vec::new();
+
+    // Get data for the last N months
+    for i in (0..months).rev() {
+        let target_date = Utc::now().naive_utc().date();
+        let target_month = target_date.month0() as i32 - i;
+        let (year, month) = if target_month < 0 {
+            (target_date.year() - 1, (target_month + 12) as u32)
+        } else {
+            (target_date.year(), target_month as u32)
+        };
+
+        let month_name = match month {
+            0 => "Jan", 1 => "Feb", 2 => "Mar", 3 => "Apr",
+            4 => "May", 5 => "Jun", 6 => "Jul", 7 => "Aug", 
+            8 => "Sep", 9 => "Oct", 10 => "Nov", 11 => "Dec",
+            _ => "Unknown"
+        }.to_string();
+
+        // Get cumulative utang up to end of this month (unchecked only)
+        let utang_total = sqlx::query_scalar::<_, Option<i64>>(
+            r#"
+            SELECT COALESCE(SUM(amount), 0)::bigint
+            FROM debts 
+            WHERE user_id = $1 AND type = 'Utang' AND is_checked = false
+            AND EXTRACT(YEAR FROM date) <= $2 
+            AND EXTRACT(MONTH FROM date) <= $3
+            "#
+        )
+        .bind(user_id)
+        .bind(year)
+        .bind((month + 1) as i32)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| {
+            println!("Database error getting balance history utang: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ResponseJson(json!({"error": "Failed to fetch balance history"}))
+            )
+        })?
+        .unwrap_or(0);
+
+        // Get cumulative piutang up to end of this month (unchecked only)
+        let piutang_total = sqlx::query_scalar::<_, Option<i64>>(
+            r#"
+            SELECT COALESCE(SUM(amount), 0)::bigint
+            FROM debts 
+            WHERE user_id = $1 AND type = 'Meminjamkan' AND is_checked = false
+            AND EXTRACT(YEAR FROM date) <= $2 
+            AND EXTRACT(MONTH FROM date) <= $3
+            "#
+        )
+        .bind(user_id)
+        .bind(year)
+        .bind((month + 1) as i32)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| {
+            println!("Database error getting balance history piutang: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ResponseJson(json!({"error": "Failed to fetch balance history"}))
+            )
+        })?
+        .unwrap_or(0);
+
+        let balance = piutang_total - utang_total;
+
+        balance_data.push(BalanceHistoryData {
+            month: month_name,
+            balance,
+            utang_total,
+            piutang_total,
+            year,
+        });
+    }
+
+    println!("Balance history data generated: {} months", balance_data.len());
+    Ok(ResponseJson(balance_data))
 }
 
 // DELETE: Menghapus debt
@@ -376,7 +679,7 @@ pub async fn get_debt_stats(
     })?;
 
     // Calculate net total (piutang - utang)
-    let total = piutang_total + utang_total;
+    let total = piutang_total - utang_total;
 
     let stats = DebtStats {
         utang: utang_total,

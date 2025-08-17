@@ -41,11 +41,14 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/admin/user/:id", put(routes::usersettings::update_user))
         .route("/api/admin/user/:id", delete(routes::usersettings::delete_user))
         
-        // Debt routes (CRUD for debts) - LENGKAP
+        // Debt routes (CRUD for debts) - ENHANCED with chart endpoints
         .route("/api/debts", post(routes::debt::create_debt))
         .route("/api/debts", get(routes::debt::get_debts))
         .route("/api/debts/stats", get(routes::debt::get_debt_stats))        // Stats endpoint
-        .route("/api/debts/recent", get(routes::debt::get_recent_debts))     // NEW: Recent transactions endpoint
+        .route("/api/debts/recent", get(routes::debt::get_recent_debts))     // Recent transactions
+        .route("/api/debts/weekly-activity", get(routes::debt::get_weekly_activity)) // NEW: Weekly activity chart
+        .route("/api/debts/yearly-activity", get(routes::debt::get_yearly_activity)) // NEW: Yearly activity chart
+        .route("/api/debts/balance-history", get(routes::debt::get_balance_history)) // NEW: Balance history chart
         .route("/api/debts/:id", delete(routes::debt::delete_debt))          // Delete debt
         .route("/api/debts/:id/toggle", put(routes::debt::toggle_debt))      // Toggle debt status
         
